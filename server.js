@@ -636,7 +636,8 @@ function serveStatic(req, res, pathname) {
   if (!file.startsWith(PUBLIC_DIR + path.sep)) { res.writeHead(404); return res.end(); }
   if (file === path.join(PUBLIC_DIR, 'manifest.webmanifest')) {
     // Leistenfarbe auf Android passend zu Hell/Dunkel des Geräts
-    const dark = parseCookies(req).notes_theme === 'dark';
+    const wanted = new URL(req.url, 'http://x').searchParams.get('theme');
+    const dark = wanted ? wanted === 'dark' : parseCookies(req).notes_theme === 'dark';
     return fs.readFile(file, 'utf8', (err, src) => {
       if (err) { res.writeHead(404); return res.end(); }
       let m;

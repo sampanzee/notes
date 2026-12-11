@@ -28,9 +28,9 @@ const THEMES = { auto: 'Automatisch', light: 'Hell', dark: 'Dunkel' };
 // Was ist neu? Neueste Version immer oben. Die oberste Versionsnummer muss zu package.json passen.
 const CHANGELOG = [
   {
-    version: '1.3.1',
+    version: '1.3.2',
     items: [
-      ['🎨', 'Die Leisten oben und unten am Handy passen sich jetzt der Farbe der App an – dunkel im Dunkel-Modus, hell im Hell-Modus.'],
+      ['🎨', 'Die Leisten oben und unten am Handy passen sich jetzt der Farbe der App an – dunkel im Dunkel-Modus, hell im Hell-Modus. Falls sie noch nicht passen: App einmal neu installieren.'],
     ],
   },
   {
@@ -533,6 +533,9 @@ function applyTheme() {
   // Android färbt die Leisten oben/unten einer installierten App nach dem Manifest.
   // Der Server liefert das Manifest passend zu diesem Hinweis aus.
   try { document.cookie = `notes_theme=${dark ? 'dark' : 'light'}; Path=/; Max-Age=31536000; SameSite=Lax`; } catch { /* egal */ }
+  const link = document.querySelector('link[rel="manifest"]');
+  const href = `/manifest.webmanifest?theme=${dark ? 'dark' : 'light'}`;
+  if (link && link.getAttribute('href') !== href) link.setAttribute('href', href);
 }
 function setTheme(t) {
   prefs.theme = THEMES[t] ? t : 'auto';

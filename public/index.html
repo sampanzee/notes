@@ -7,10 +7,10 @@
   <meta name="theme-color" content="#f5f3ee">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Notes">
-  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
-  <script>try{var t=(JSON.parse(localStorage.getItem('notes.prefs'))||{}).theme;if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;var d=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);document.querySelector('meta[name="theme-color"]').content=d?'#141619':'#f5f3ee';}catch(e){}</script>
+  <script>try{var t=(JSON.parse(localStorage.getItem('notes.prefs'))||{}).theme;if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;var d=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);document.querySelector('meta[name="theme-color"]').content=d?'#141619':'#f5f3ee';}catch(e){var d=false;}
+  var l=document.createElement('link');l.rel='manifest';l.crossOrigin='use-credentials';l.href='/manifest.webmanifest?theme='+(d?'dark':'light');document.head.appendChild(l);</script>
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
