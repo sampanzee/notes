@@ -28,6 +28,12 @@ const THEMES = { auto: 'Automatisch', light: 'Hell', dark: 'Dunkel' };
 // Was ist neu? Neueste Version immer oben. Die oberste Versionsnummer muss zu package.json passen.
 const CHANGELOG = [
   {
+    version: '1.3.1',
+    items: [
+      ['🎨', 'Die Leisten oben und unten am Handy passen sich jetzt der Farbe der App an – dunkel im Dunkel-Modus, hell im Hell-Modus.'],
+    ],
+  },
+  {
     version: '1.3.0',
     items: [
       ['✋', 'Du kannst deine Listen jetzt selbst sortieren: Liste in der Übersicht kurz gedrückt halten und an die gewünschte Stelle ziehen. Jede Person hat ihre eigene Reihenfolge.'],
@@ -524,6 +530,9 @@ function applyTheme() {
   else document.documentElement.dataset.theme = t;
   const dark = t === 'dark' || (t === 'auto' && darkQuery.matches);
   document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', dark ? '#141619' : '#f5f3ee'));
+  // Android färbt die Leisten oben/unten einer installierten App nach dem Manifest.
+  // Der Server liefert das Manifest passend zu diesem Hinweis aus.
+  try { document.cookie = `notes_theme=${dark ? 'dark' : 'light'}; Path=/; Max-Age=31536000; SameSite=Lax`; } catch { /* egal */ }
 }
 function setTheme(t) {
   prefs.theme = THEMES[t] ? t : 'auto';

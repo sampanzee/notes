@@ -634,6 +634,21 @@ function serveStatic(req, res, pathname) {
   if (rel === '/' || rel === '') rel = '/index.html';
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) { res.writeHead(404); return res.end(); }
+  if (file === path.join(PUBLIC_DIR, 'manifest.webmanifest')) {
+    // Leistenfarbe auf Android passend zu Hell/Dunkel des Geräts
+    const dark = parseCookies(req).notes_theme === 'dark';
+    return fs.readFile(file, 'utf8', (err, src) => {
+      if (err) { res.writeHead(404); return res.end(); }
+      let m;
+      try { m = JSON.parse(src); } catch { m = {}; }
+      m.theme_color = dark ? '#141619' : '#f5f3ee';
+      m.background_color = m.theme_color;
+      res.writeHead(200, {
+        'Content-Type': MIME['.webmanifest'], 'Cache-Control': 'no-cache', Vary: 'Cookie', 'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(JSON.stringify(m, null, 2));
+    });
+  }
   if (file === path.join(PUBLIC_DIR, 'sw.js')) {
     // Service Worker bekommt die aktuelle Versionsnummer, damit Handys Updates sofort erkennen
     return fs.readFile(file, 'utf8', (err, src) => {

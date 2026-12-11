@@ -5,7 +5,6 @@ const SHELL = [
   '/',
   '/app.css',
   '/app.js',
-  '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
 ];
@@ -39,6 +38,7 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (url.pathname.startsWith('/api/')) return; // Daten laufen immer direkt zum Server
+  if (url.pathname === '/manifest.webmanifest') return; // Farben je nach Hell/Dunkel, nie aus dem Speicher
 
   const key = req.mode === 'navigate' ? '/' : url.pathname;
   // Sofort aus dem Speicher antworten, im Hintergrund aktualisieren
