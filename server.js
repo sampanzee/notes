@@ -91,6 +91,15 @@ CREATE TABLE IF NOT EXISTS photos (
   created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_photos_item ON photos(item_id);
+CREATE TABLE IF NOT EXISTS steps (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  title TEXT NOT NULL DEFAULT '',
+  done INTEGER NOT NULL DEFAULT 0,
+  position REAL NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_steps_item ON steps(item_id);
 `);
 // Spätere Erweiterungen der Datenbank (bestehende Daten bleiben erhalten)
 if (!db.prepare('PRAGMA table_info(lists)').all().some((c) => c.name === 'sort')) {
@@ -159,6 +168,11 @@ const q = {
 
   getPhoto: db.prepare('SELECT * FROM photos WHERE id = ?'),
   photosOf: db.prepare('SELECT id FROM photos WHERE item_id = ? ORDER BY created, id'),
+  stepsOf: db.prepare('SELECT id, title, done, position FROM steps WHERE item_id = ? ORDER BY position, created, id'),
+  getStep: db.prepare('SELECT * FROM steps WHERE id = ?'),
+  insertStep: db.prepare('INSERT INTO steps(id, item_id, title, done, position, created) VALUES(?, ?, ?, ?, ?, ?)'),
+  updateStep: db.prepare('UPDATE steps SET title = ?, done = ?, position = ? WHERE id = ?'),
+  deleteStep: db.prepare('DELETE FROM steps WHERE id = ?'),
   insertPhoto: db.prepare('INSERT INTO photos(id, item_id, created_by, created) VALUES(?, ?, ?, ?)'),
   deletePhoto: db.prepare('DELETE FROM photos WHERE id = ?'),
   orphanPhotos: db.prepare(`SELECT p.id FROM photos p JOIN items i ON i.id = p.item_id JOIN lists l ON l.id = i.list_id
@@ -423,6 +437,38 @@ function applyOp(user, op, r) {
       q.updateItem.run(listId, title, done, doneAt, note, due, position, t, r, op.id);
       return;
     }
+    case 'step.put': {
+      // Unteraufgabe anlegen oder ändern
+      if (!isId(op.id)) return;
+      const f = op.fields && typeof op.fields === 'object' ? op.fields : {};
+      const st = q.getStep.get(op.id);
+      const itemId = st ? st.item_id : op.itemId;
+      const it = isId(itemId) && q.getItem.get(itemId);
+      if (!it || it.deleted || !canAccess(user.id, it.list_id)) return;
+      if (!st) {
+        const title = text(f.title, 300);
+        if (!title) return;
+        q.insertStep.run(op.id, it.id, title, f.done ? 1 : 0, num(f.position), t);
+      } else {
+        q.updateStep.run(
+          f.title !== undefined ? (text(f.title, 300) || st.title) : st.title,
+          f.done !== undefined ? (f.done ? 1 : 0) : st.done,
+          f.position !== undefined ? num(f.position, st.position) : st.position,
+          op.id,
+        );
+      }
+      q.touchItem.run(t, r, it.id);
+      return;
+    }
+    case 'step.delete': {
+      const st = isId(op.id) && q.getStep.get(op.id);
+      if (!st) return;
+      const it = q.getItem.get(st.item_id);
+      if (!it || !canAccess(user.id, it.list_id)) return;
+      q.deleteStep.run(op.id);
+      q.touchItem.run(t, r, it.id);
+      return;
+    }
     case 'item.delete': {
       const it = isId(op.id) && q.getItem.get(op.id);
       if (!it || it.deleted || !canAccess(user.id, it.list_id)) return;
@@ -438,6 +484,7 @@ const itemOut = (i) => ({
   id: i.id, listId: i.list_id, title: i.title, done: !!i.done, doneAt: i.done_at, note: i.note,
   due: i.due, position: i.position, createdBy: i.created_by, created: i.created, updated: i.updated,
   deleted: !!i.deleted, photos: i.deleted ? [] : q.photosOf.all(i.id).map((p) => p.id),
+  steps: i.deleted ? [] : q.stepsOf.all(i.id).map((st) => ({ id: st.id, title: st.title, done: !!st.done, position: st.position })),
 });
 
 function syncFor(user, since) {

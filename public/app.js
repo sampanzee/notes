@@ -28,6 +28,13 @@ const THEMES = { auto: 'Automatisch', light: 'Hell', dark: 'Dunkel' };
 // Was ist neu? Neueste Version immer oben. Die oberste Versionsnummer muss zu package.json passen.
 const CHANGELOG = [
   {
+    version: '1.4.0',
+    items: [
+      ['☑️', 'Unteraufgaben: Punkt antippen und direkt unter dem Titel einzelne Schritte hinzufügen und abhaken – wie bei To Do. In der Liste siehst du dann z. B. „1 von 3“.'],
+      ['📅', 'Das Fälligkeitsdatum steht in der Detailansicht jetzt weiter unten.'],
+    ],
+  },
+  {
     version: '1.3.2',
     items: [
       ['🎨', 'Die Leisten oben und unten am Handy passen sich jetzt der Farbe der App an – dunkel im Dunkel-Modus, hell im Hell-Modus. Falls sie noch nicht passen: App einmal neu installieren.'],
@@ -92,6 +99,7 @@ const I = {
   camera: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5c0-1.1.9-2 2-2h1.8l1.5-2h5.4l1.5 2H18c1.1 0 2 .9 2 2V17c0 1.1-.9 2-2 2H6c-1.1 0-2-.9-2-2z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><circle cx="12" cy="12.7" r="3.3" fill="none" stroke="currentColor" stroke-width="1.9"/></svg>',
   image: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="9" cy="9.5" r="1.7" fill="currentColor"/><path d="M4 17l4.8-4.5 3.4 3 3-2.6L20 17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>',
   sort: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  steps: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="5.5" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 7h10M10 17h10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',
   chevron: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
@@ -262,6 +270,7 @@ function applyLocal(op) {
           id: op.id, listId: f.listId, title: f.title || '', done: !!f.done, doneAt: f.done ? t : null,
           note: f.note || '', due: f.due || null, position: f.position || 0, createdBy: me.id, created: t, updated: t,
           photos: [],
+          steps: [],
         };
       } else {
         if (f.title !== undefined && f.title.trim()) it.title = f.title.trim();
@@ -280,6 +289,32 @@ function applyLocal(op) {
     }
     case 'item.delete': {
       delete S.items[op.id];
+      break;
+    }
+    case 'step.put': {
+      const f = op.fields || {};
+      let owner = null;
+      let st = null;
+      for (const id in S.items) {
+        const s0 = (S.items[id].steps || []).find((x) => x.id === op.id);
+        if (s0) { owner = S.items[id]; st = s0; break; }
+      }
+      if (!st) {
+        owner = S.items[op.itemId];
+        if (!owner || !(f.title || '').trim()) break;
+        owner.steps = [...(owner.steps || []), { id: op.id, title: f.title.trim(), done: !!f.done, position: f.position || 0 }];
+      } else {
+        if (f.title !== undefined && f.title.trim()) st.title = f.title.trim();
+        if (f.done !== undefined) st.done = !!f.done;
+        if (f.position !== undefined) st.position = f.position;
+      }
+      break;
+    }
+    case 'step.delete': {
+      for (const id in S.items) {
+        const it = S.items[id];
+        if (it.steps && it.steps.some((x) => x.id === op.id)) it.steps = it.steps.filter((x) => x.id !== op.id);
+      }
       break;
     }
     default:
@@ -753,6 +788,11 @@ function itemRow(it, opts = {}) {
   if (it.note && it.note.trim()) meta.push(`<span class="has-note">${I.note}</span>`);
   const photos = it.photos || [];
   if (photos.length > 1) meta.push(`<span class="has-photo">${I.camera}${photos.length}</span>`);
+  const steps = it.steps || [];
+  if (steps.length) {
+    const n = steps.filter((x) => x.done).length;
+    meta.unshift(`<span class="has-steps ${n === steps.length ? 'all' : ''}">${n} von ${steps.length}</span>`);
+  }
   if (l && (l.ownerId !== me.id || l.sharedWith.length) && it.createdBy && it.createdBy !== me.id) {
     meta.push(`<span class="by">${esc(userName(it.createdBy))}</span>`);
   }
@@ -947,6 +987,8 @@ function renderPanel(r, routeChanged) {
     if (c) c.closest('.detail').classList.toggle('done', it.done);
     const g = $('#d-photos');
     if (g) g.innerHTML = photosHtml(it);
+    const sl = $('#d-steps');
+    if (sl && !sl.contains(document.activeElement)) sl.innerHTML = stepsHtml(it);
     return;
   }
   panelItemId = id;
@@ -966,17 +1008,12 @@ function renderPanel(r, routeChanged) {
         <textarea id="d-title" rows="1" maxlength="500" placeholder="Titel">${esc(it.title)}</textarea>
       </div>
 
-      <div class="field">
-        <div class="field-label">${I.cal}Fällig</div>
-        <div class="due-row">
-          <input type="date" id="d-due" value="${esc(it.due || '')}">
-          ${it.due ? `<button class="btn small ghost" data-action="set-due" data-due="">Entfernen</button>` : ''}
-        </div>
-        <div class="quick">
-          <button class="chip" data-action="set-due" data-due="${todayStr()}">Heute</button>
-          <button class="chip" data-action="set-due" data-due="${todayStr(1)}">Morgen</button>
-          <button class="chip" data-action="set-due" data-due="${todayStr(7)}">In einer Woche</button>
-        </div>
+      <div class="field steps-field">
+        <div class="steps" id="d-steps">${stepsHtml(it)}</div>
+        <form class="step-add" data-form="step" autocomplete="off">
+          <span class="step-plus">${I.plus}</span>
+          <input id="d-step-new" placeholder="Nächster Schritt" maxlength="300" enterkeyhint="enter" autocomplete="off" autocapitalize="sentences">
+        </form>
       </div>
 
       <div class="field">
@@ -993,6 +1030,19 @@ function renderPanel(r, routeChanged) {
         </div>
       </div>
 
+      <div class="field">
+        <div class="field-label">${I.cal}Fällig</div>
+        <div class="due-row">
+          <input type="date" id="d-due" value="${esc(it.due || '')}">
+          ${it.due ? `<button class="btn small ghost" data-action="set-due" data-due="">Entfernen</button>` : ''}
+        </div>
+        <div class="quick">
+          <button class="chip" data-action="set-due" data-due="${todayStr()}">Heute</button>
+          <button class="chip" data-action="set-due" data-due="${todayStr(1)}">Morgen</button>
+          <button class="chip" data-action="set-due" data-due="${todayStr(7)}">In einer Woche</button>
+        </div>
+      </div>
+
       ${lists.length > 1 ? `<div class="field">
         <div class="field-label">Liste</div>
         <select id="d-list">${lists.map((x) => `<option value="${x.id}" ${x.id === it.listId ? 'selected' : ''}>${esc(x.emoji)} ${esc(x.name)}</option>`).join('')}</select>
@@ -1004,6 +1054,28 @@ function renderPanel(r, routeChanged) {
   document.body.classList.add('panel-open');
   autosize($('#d-title'));
   autosize($('#d-note'));
+}
+
+function stepsHtml(it) {
+  const steps = (it.steps || []).slice().sort((a, b) => (a.position - b.position) || a.id.localeCompare(b.id));
+  return steps.map((st) => `
+    <div class="step ${st.done ? 'done' : ''}" data-step="${st.id}">
+      <button class="check step-check" data-action="toggle-step" data-id="${st.id}" aria-label="${st.done ? 'Wieder öffnen' : 'Abhaken'}">${I.check}</button>
+      <input class="step-title" data-step-title="${st.id}" value="${esc(st.title)}" maxlength="300" enterkeyhint="done" aria-label="Unteraufgabe">
+      <button class="icon-btn step-del" data-action="delete-step" data-id="${st.id}" aria-label="Unteraufgabe löschen">${I.close}</button>
+    </div>`).join('');
+}
+function findStep(id) {
+  for (const k in S.items) {
+    const st = (S.items[k].steps || []).find((x) => x.id === id);
+    if (st) return st;
+  }
+  return null;
+}
+function refreshSteps() {
+  const it = panelItemId && S.items[panelItemId];
+  const sl = $('#d-steps');
+  if (it && sl) sl.innerHTML = stepsHtml(it);
 }
 
 function autosize(el) {
@@ -1282,7 +1354,7 @@ document.addEventListener('click', (ev) => {
       panelItemId = null;
       closePanel();
       change({ kind: 'item.delete', id });
-      const snapshot = { ...it, photos: (it.photos || []).slice() };
+      const snapshot = { ...it, photos: (it.photos || []).slice(), steps: (it.steps || []).map((x) => ({ ...x })) };
       toastUndo(`„${it.title}“ gelöscht`, () => {
         change({ kind: 'item.restore', id, snapshot });
       });
@@ -1300,6 +1372,20 @@ document.addEventListener('click', (ev) => {
       break;
     }
     case 'logout': logout(); break;
+    case 'toggle-step': {
+      ev.preventDefault();
+      const st = findStep(el.dataset.id);
+      if (!st) break;
+      change({ kind: 'step.put', id: st.id, fields: { done: !st.done } });
+      refreshSteps();
+      if (!st.done === false && navigator.vibrate) try { navigator.vibrate(10); } catch { /* egal */ }
+      break;
+    }
+    case 'delete-step': {
+      change({ kind: 'step.delete', id: el.dataset.id });
+      refreshSteps();
+      break;
+    }
     case 'changelog': showChangelog(true); break;
     case 'cycle-theme': {
       const order = ['auto', 'light', 'dark'];
@@ -1328,6 +1414,19 @@ document.addEventListener('submit', async (ev) => {
   const kind = form.dataset.form;
   if (kind === 'list') return; // eigener Handler im Sheet
   ev.preventDefault();
+  if (kind === 'step') {
+    const input = form.querySelector('input');
+    const title = input.value.trim();
+    const it = panelItemId && S.items[panelItemId];
+    if (!title || !it) return;
+    input.value = '';
+    const steps = it.steps || [];
+    const position = steps.length ? Math.max(...steps.map((x) => x.position || 0)) + 1 : 1;
+    change({ kind: 'step.put', id: newId(), itemId: it.id, fields: { title, position } });
+    refreshSteps();
+    input.focus();
+    return;
+  }
   if (kind === 'add') {
     const input = form.querySelector('input');
     const v = input.value;
@@ -1367,6 +1466,14 @@ document.addEventListener('paste', (ev) => {
 document.addEventListener('input', (ev) => {
   const el = ev.target;
   if (!panelItemId) return;
+  if (el.dataset && el.dataset.stepTitle) {
+    const id = el.dataset.stepTitle;
+    debounced(`step-${id}`, () => {
+      const st = findStep(id);
+      const v = el.value.trim();
+      if (st && v && v !== st.title) change({ kind: 'step.put', id, fields: { title: v } });
+    });
+  }
   if (el.id === 'd-title') {
     autosize(el);
     debounced('title', () => {
@@ -1384,6 +1491,7 @@ document.addEventListener('input', (ev) => {
 
 document.addEventListener('keydown', (ev) => {
   if (ev.target.id === 'd-title' && ev.key === 'Enter') { ev.preventDefault(); ev.target.blur(); }
+  if (ev.target.dataset && ev.target.dataset.stepTitle && ev.key === 'Enter') { ev.preventDefault(); ev.target.blur(); }
   if (ev.key === 'Escape') {
     if (!$('#sheet').hidden) closeSheet();
     else if (!$('#viewer').hidden) goBack(itemHash(route()));
@@ -1414,6 +1522,18 @@ document.addEventListener('change', (ev) => {
 });
 
 window.addEventListener('pagehide', flushTyping);
+document.addEventListener('focusout', (ev) => {
+  const el = ev.target;
+  if (!(el.dataset && el.dataset.stepTitle)) return;
+  const id = el.dataset.stepTitle;
+  clearTimeout(typingTimers[`step-${id}`]);
+  const st = findStep(id);
+  if (!st) return;
+  const v = el.value.trim();
+  if (!v) change({ kind: 'step.delete', id });
+  else if (v !== st.title) change({ kind: 'step.put', id, fields: { title: v } });
+  setTimeout(() => { const sl = $('#d-steps'); if (sl && !sl.contains(document.activeElement)) refreshSteps(); }, 0);
+});
 
 // ---------------------------------------------------------------- Listen per Ziehen sortieren
 // Handy: Liste kurz gedrückt halten, dann ziehen. Computer: mit gedrückter Maustaste ziehen.

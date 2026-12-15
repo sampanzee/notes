@@ -436,3 +436,23 @@ body.is-dragging #side { touch-action: none; }
 .cl-icon { font-size: 20px; line-height: 1.2; flex: none; width: 28px; text-align: center; }
 .sheet-card .btn.wide { margin-top: 18px; }
 .btn.soft-card { background: var(--surface); box-shadow: var(--shadow); }
+
+/* ---------- Revision 1.4: Unteraufgaben */
+.steps-field { gap: 0; padding: 4px 14px 4px 6px; }
+.steps { display: flex; flex-direction: column; }
+.step { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--line); }
+.step .check { width: 40px; height: 44px; }
+.step .check::before { width: 20px; height: 20px; }
+.step.done .check::before { background: var(--lc, var(--c)); border-color: var(--lc, var(--c)); }
+.step.done .check svg { color: #fff; transform: scale(.9); }
+.step-title { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 16px; padding: 10px 0; }
+.step.done .step-title { text-decoration: line-through; color: var(--muted); }
+.step-del { width: 34px; height: 34px; color: var(--muted); opacity: .6; }
+.step-del svg { width: 16px; height: 16px; }
+.step-add { display: flex; align-items: center; gap: 2px; }
+.step-plus { width: 40px; height: 44px; display: grid; place-items: center; color: var(--lc, var(--c)); }
+.step-plus svg { width: 20px; height: 20px; }
+.step-add input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 16px; padding: 10px 0; }
+.step-add input::placeholder { color: var(--lc, var(--c)); opacity: .9; }
+.has-steps { font-variant-numeric: tabular-nums; }
+.has-steps.all { color: var(--lc, var(--c)); font-weight: 650; }
