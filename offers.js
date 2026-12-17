@@ -57,6 +57,34 @@ function matches(offer, term) {
   return tokens.every((t) => hay.some((w) => w === t || (w.length > t.length && w.endsWith(t))));
 }
 
+// Wie gut passt das Angebot? 2 = Wort steht für sich („Frische Milch“), 1 = nur als Wortende („Buttermilch“)
+function matchQuality(offer, term) {
+  const tokens = words(term).filter((w) => w.length >= 3);
+  const hay = words(`${offer.brand?.name || ''} ${offer.product?.name || ''}`);
+  let exact = true;
+  for (const t of tokens) {
+    if (hay.includes(t)) continue;
+    if (hay.some((w) => w.length > t.length && w.endsWith(t))) { exact = false; continue; }
+    return 0;
+  }
+  return tokens.length ? (exact ? 2 : 1) : 0;
+}
+
+// Snacks, Süßes, Gewürze & Co. nur zeigen, wenn man danach sucht
+// (sonst landen bei „Paprika“ Paprika-Chips und bei „Milch“ Milchschnitten in der Liste)
+const OFF_WORDS = ['chips', 'crisps', 'flips', 'snack', 'snacks', 'cracker', 'kekse', 'keks', 'riegel', 'schokolade',
+  'bonbons', 'gummi', 'fruchtgummi', 'aroma', 'geschmack', 'sauce', 'sosse', 'dip', 'gewuerz', 'gewuerzmischung',
+  'pulver', 'wuerzer', 'fix', 'pudding', 'dessert', 'eis', 'praline', 'pralinen', 'drink', 'shake', 'schnitte'];
+const OFF_CATEGORY = /chips|knabber|snack|suess|suessigkeit|schoko|keks|gebaeck|bonbon|fruchtgummi|gewuerz|wuerz|sauce|sosse|dessert|pudding|speiseeis|tiernahrung|tierbedarf/;
+function offTopic(offer, term) {
+  const t = words(term);
+  const tNorm = norm(term);
+  const hay = words(`${offer.brand?.name || ''} ${offer.product?.name || ''}`);
+  if (hay.some((w) => OFF_WORDS.includes(w) && !t.includes(w))) return true;
+  const cats = (offer.categories || []).map((c) => norm(typeof c === 'string' ? c : c?.name));
+  return cats.some((c) => OFF_CATEGORY.test(c) && !OFF_CATEGORY.test(tNorm));
+}
+
 function retailerOf(offer, selected) {
   const names = (offer.advertisers || []).map((a) => a && a.name).filter(Boolean);
   for (const sel of selected) {
@@ -181,7 +209,9 @@ function createOffers({ db, getMeta, setMeta, onItemsChanged }) {
       if (typeof o?.price !== 'number') continue;
       const retailer = retailerOf(o, retailers);
       if (!retailer) continue;
-      if (!matches(o, term)) continue;
+      const quality = matchQuality(o, term);
+      if (!quality) continue;
+      if (offTopic(o, term)) continue;
       const d = (o.validityDates || [])[0] || {};
       const from = d.from ? Date.parse(d.from) : 0;
       const to = d.to ? Date.parse(d.to) : 0;
@@ -195,7 +225,14 @@ function createOffers({ db, getMeta, setMeta, onItemsChanged }) {
         desc: String(o.description || '').replace(/\s+/g, ' ').trim().slice(0, 160),
         from: d.from || null,
         to: d.to || null,
+        quality,
       });
+    }
+    // Gibt es Treffer, bei denen das Wort für sich steht, zählen nur diese
+    const best = out.some((x) => x.quality === 2) ? 2 : 1;
+    for (let i = out.length - 1; i >= 0; i--) {
+      if (out[i].quality < best) out.splice(i, 1);
+      else delete out[i].quality;
     }
     // pro Markt nur das günstigste Angebot, insgesamt höchstens 6
     out.sort((a, b) => a.price - b.price);
@@ -290,4 +327,4 @@ function createOffers({ db, getMeta, setMeta, onItemsChanged }) {
   };
 }
 
-module.exports = { createOffers, searchTerm, matches, RETAILERS };
+module.exports = { createOffers, searchTerm, matches, matchQuality, offTopic, RETAILERS };

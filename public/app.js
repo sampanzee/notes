@@ -22,11 +22,20 @@ const SORTS = {
   newest: 'Neueste zuerst',
   alpha: 'Alphabetisch (A–Z)',
   due: 'Nach Fälligkeit',
+  aisle: 'Nach Abteilungen (Supermarkt)',
 };
 const THEMES = { auto: 'Automatisch', light: 'Hell', dark: 'Dunkel' };
 
 // Was ist neu? Neueste Version immer oben. Die oberste Versionsnummer muss zu package.json passen.
 const CHANGELOG = [
+  {
+    version: '1.6.0',
+    items: [
+      ['🥦', 'Einkaufsliste nach Abteilungen: Drei-Punkte-Menü → Sortieren → „Nach Abteilungen“. Obst & Gemüse, Milchprodukte, Getränke usw. stehen dann zusammen – in der Reihenfolge, in der man meist durch den Laden geht.'],
+      ['✏️', 'Landet etwas in der falschen Abteilung, tippe den Punkt an und ändere die Abteilung. Notes merkt sich das für die ganze Familie.'],
+      ['🏷️', 'Angebote sind genauer: Bei „Milch“ kommt keine Buttermilch mehr, bei „Paprika“ keine Paprika-Chips.'],
+    ],
+  },
   {
     version: '1.5.0',
     items: [
@@ -248,6 +257,15 @@ function applyLocal(op) {
       saveJSON('notes.me', me);
       break;
     }
+    case 'aisle.set': {
+      if (!S.aisleWords) S.aisleWords = {};
+      S.aisleWords[op.word] = op.aisle;
+      break;
+    }
+    case 'aisle.order': {
+      S.aisleOrder = op.aisles.slice();
+      break;
+    }
     case 'list.offers': {
       if (S.lists[op.id]) S.lists[op.id].offers = !!op.on;
       break;
@@ -407,6 +425,8 @@ function mergeSync(d) {
   me = d.me;
   saveJSON('notes.me', me);
   S.users = d.users;
+  S.aisleWords = d.aisleWords || {};
+  S.aisleOrder = d.aisleOrder || null;
   const lists = {};
   for (const l of d.lists) lists[l.id] = l;
   S.lists = lists;
@@ -851,7 +871,7 @@ function listView(l) {
       <button class="icon-btn" data-action="list-menu" aria-label="Listenmenü">${I.more}</button>
     </header>
     <section class="items">
-      ${open.map((i) => itemRow(i)).join('')}
+      ${l.sort === 'aisle' ? aisleGroupsHtml(open) : open.map((i) => itemRow(i)).join('')}
       ${!open.length && !done.length ? `<div class="empty"><span class="empty-emoji">${esc(l.emoji)}</span><p>Noch leer. Schreib unten den ersten Punkt hinein.</p></div>` : ''}
       ${!open.length && done.length ? '<div class="empty small"><p>Alles erledigt. 🎉</p></div>' : ''}
     </section>
@@ -864,6 +884,114 @@ function listView(l) {
       <input id="add-input" name="title" placeholder="Punkt hinzufügen" enterkeyhint="enter" autocomplete="off" autocapitalize="sentences" maxlength="500">
       <button class="add-btn" type="submit" aria-label="Hinzufügen">${I.plus}</button>
     </form>`;
+}
+
+// ---------------------------------------------------------------- Abteilungen im Supermarkt
+const AISLES = {
+  obst: ['🥦', 'Obst & Gemüse'],
+  brot: ['🥖', 'Brot & Backwaren'],
+  milch: ['🥛', 'Milchprodukte & Eier'],
+  kaese: ['🧀', 'Käse'],
+  fleisch: ['🥩', 'Fleisch, Wurst & Fisch'],
+  tk: ['🧊', 'Tiefkühl'],
+  vorrat: ['🥫', 'Nudeln, Reis & Konserven'],
+  backen: ['🧂', 'Backen, Öl & Gewürze'],
+  fruehstueck: ['☕', 'Frühstück, Kaffee & Tee'],
+  suess: ['🍫', 'Süßes & Snacks'],
+  getraenke: ['🧃', 'Getränke'],
+  drogerie: ['🧴', 'Drogerie & Haushalt'],
+  sonstiges: ['🛒', 'Sonstiges'],
+};
+const AISLE_KEYS = Object.keys(AISLES);
+// So läuft man in den meisten Supermärkten: vorne Obst & Gemüse und Brot, hinten Getränke, Drogerie, Tiefkühl
+const DEFAULT_AISLE_ORDER = ['obst', 'brot', 'milch', 'kaese', 'fleisch', 'vorrat', 'backen', 'fruehstueck', 'suess', 'getraenke', 'drogerie', 'tk', 'sonstiges'];
+const AISLE_WORDS = {
+  obst: 'obst gemuese apfel aepfel birne birnen banane bananen orange orangen mandarine mandarinen clementine clementinen zitrone zitronen limette limetten traube trauben weintrauben beeren erdbeeren himbeeren heidelbeeren blaubeeren johannisbeeren kiwi kiwis mango mangos ananas melone wassermelone pfirsich pfirsiche nektarine nektarinen pflaume pflaumen kirschen avocado avocados granatapfel tomate tomaten cherrytomaten gurke gurken salatgurke paprika zucchini aubergine karotte karotten moehre moehren kartoffel kartoffeln suesskartoffel suesskartoffeln zwiebel zwiebeln fruehlingszwiebeln knoblauch lauch porree salat eisbergsalat feldsalat rucola spinat brokkoli broccoli blumenkohl kohl rotkohl weisskohl wirsing rosenkohl kohlrabi sellerie fenchel pilze champignons radieschen rettich ingwer kraeuter petersilie schnittlauch basilikum minze dill koriander kuerbis spargel mais maiskolben bohnen datteln feigen rhabarber',
+  brot: 'brot broetchen brotchen baguette toast toastbrot brezel brezeln laugenbrezel croissant croissants kuchen semmel semmeln wraps tortilla tortillas fladenbrot knaeckebrot zwieback berliner muffins donuts hefezopf',
+  milch: 'milch vollmilch frischmilch hmilch joghurt jogurt quark skyr sahne schlagsahne schmand fraiche butter margarine eier ei kefir buttermilch pudding milchreis tofu dickmilch',
+  kaese: 'kaese gouda emmentaler mozzarella parmesan feta halloumi camembert brie frischkaese reibekaese bergkaese mascarpone ricotta hirtenkaese cheddar raclette',
+  fleisch: 'fleisch hack hackfleisch rinderhack haehnchen haehnchenbrust huhn haehnchenschenkel pute putenbrust schnitzel steak steaks wurst wuerstchen salami schinken aufschnitt bratwurst leberwurst speck bacon lachs fisch garnelen gyros frikadellen mett chorizo kassler geschnetzeltes gulasch rind schwein filet forelle',
+  tk: 'tk tiefkuehl pizza pommes eiswuerfel fischstaebchen rahmspinat kroketten gemuesepfanne erbsen tiefkuehlpizza eiscreme speiseeis eis',
+  vorrat: 'nudeln spaghetti penne fusilli tagliatelle lasagne reis basmatireis couscous bulgur quinoa linsen kichererbsen kidneybohnen dose dosen konserve konserven tomatenmark passata ketchup senf mayo mayonnaise bruehe gemuesebruehe suppe thunfisch oliven essiggurken gurkenglas pesto sosse sauce tomatensosse kokosmilch',
+  backen: 'mehl zucker salz pfeffer gewuerz gewuerze oel olivenoel rapsoel sonnenblumenoel essig balsamico backpulver hefe vanillezucker puderzucker speisestaerke paniermehl zimt paprikapulver curry oregano kakaopulver backpapier',
+  fruehstueck: 'kaffee kaffeebohnen espresso tee kakao muesli haferflocken cornflakes marmelade konfituere honig nutella aufstrich erdnussbutter kaffeepads kapseln',
+  suess: 'schokolade chips kekse keks gummibaerchen suessigkeiten nuesse erdnuesse knabberzeug snacks riegel bonbons popcorn salzstangen kaugummi pralinen',
+  getraenke: 'wasser mineralwasser sprudel saft apfelsaft orangensaft cola fanta sprite limo limonade bier pils jever radler wein rotwein weisswein rose sekt prosecco schorle apfelschorle eistee energy hafermilch sojamilch mandelmilch hafer drink',
+  drogerie: 'zahnpasta zahnbuerste shampoo spuelung duschgel seife deo deodorant klopapier toilettenpapier kuechenrolle kuechenpapier taschentuecher spuelmittel spuelmaschinentabs tabs waschmittel weichspueler muellbeutel muelltueten alufolie frischhaltefolie gefrierbeutel windeln feuchttuecher creme sonnencreme rasierer schwamm schwaemme batterien putzmittel reiniger glasreiniger katzenfutter hundefutter tierfutter',
+};
+const AISLE_DICT = new Map();
+for (const [k, list] of Object.entries(AISLE_WORDS)) for (const w of list.split(' ')) AISLE_DICT.set(w, k);
+const normWord = (s) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+// „2x Butter 250 g“ → „butter“ (so merkt sich Notes eine Abteilung)
+function aisleKey(title) {
+  return String(title || '').toLowerCase()
+    .replace(/\(.*?\)/g, ' ')
+    .replace(/\b\d+([.,]\d+)?\s*(x|stk|stück|g|gr|kg|ml|l|liter|pck|packung)?\b\.?/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+function aisleOf(title) {
+  const key = aisleKey(title);
+  const learned = S.aisleWords && S.aisleWords[key];
+  if (learned && AISLES[learned]) return learned;
+  const ws = normWord(key).split(/[^a-z0-9]+/).filter(Boolean);
+  // Gelerntes gilt auch für Varianten: „Geschenkpapier“ → auch „Geschenkpapier rot“
+  let bestLearned = null;
+  for (const [k, a] of Object.entries(S.aisleWords || {})) {
+    const kw = normWord(k).split(/[^a-z0-9]+/).filter(Boolean);
+    if (kw.length && AISLES[a] && kw.every((w) => ws.includes(w)) && (!bestLearned || k.length > bestLearned[0].length)) bestLearned = [k, a];
+  }
+  if (bestLearned) return bestLearned[1];
+  // „TK-Erbsen“, „gehackte Tomaten“, „Dose Mais“: das Beiwort entscheidet
+  if (ws.some((w) => ['tk', 'tiefkuehl', 'gefroren', 'gefrorene', 'gefrorener'].includes(w))) return 'tk';
+  if (ws.length > 1 && ws.some((w) => ['passierte', 'gehackte', 'dose', 'dosen', 'konserve', 'getrocknete', 'eingelegte'].includes(w))) return 'vorrat';
+  // Hinten im Namen steht meist das Wichtige („Kasten Jever“, „Vollkornbrot“)
+  for (let i = ws.length - 1; i >= 0; i--) {
+    const w = ws[i];
+    if (AISLE_DICT.has(w)) return AISLE_DICT.get(w);
+    let best = null;
+    for (const [k, a] of AISLE_DICT) if (k.length >= 4 && w.length > k.length && w.endsWith(k) && (!best || k.length > best[0].length)) best = [k, a];
+    if (best) return best[1];
+  }
+  return 'sonstiges';
+}
+const aisleOrder = () => {
+  const o = (S.aisleOrder || DEFAULT_AISLE_ORDER).filter((k) => AISLES[k]);
+  for (const k of AISLE_KEYS) if (!o.includes(k)) o.push(k);
+  return o;
+};
+function aisleGroupsHtml(items) {
+  const groups = new Map();
+  for (const it of items) {
+    const a = aisleOf(it.title);
+    if (!groups.has(a)) groups.set(a, []);
+    groups.get(a).push(it);
+  }
+  return aisleOrder().filter((a) => groups.has(a)).map((a) => `
+    <div class="aisle-head"><span>${AISLES[a][0]}</span>${esc(AISLES[a][1])}<span class="n">${groups.get(a).length}</span></div>
+    ${groups.get(a).map((i) => itemRow(i)).join('')}`).join('');
+}
+function aisleOrderSheet() {
+  let order = aisleOrder();
+  const draw = (sheet) => {
+    sheet.querySelector('.aisle-order').innerHTML = order.map((k, i) => `
+      <li><span class="ao-name">${AISLES[k][0]} ${esc(AISLES[k][1])}</span>
+        <button class="icon-btn" data-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Nach oben">▲</button>
+        <button class="icon-btn" data-down="${i}" ${i === order.length - 1 ? 'disabled' : ''} aria-label="Nach unten">▼</button></li>`).join('');
+  };
+  openSheet(`<h2>Reihenfolge der Abteilungen</h2>
+    <p class="muted small" style="margin:-6px 0 10px">So, wie du durch den Laden gehst. Gilt für alle Listen und die ganze Familie.</p>
+    <ul class="aisle-order"></ul>
+    <div class="sheet-actions"><button class="btn" data-x="reset">Standard</button><button class="btn primary" data-x="save">Speichern</button></div>`, (sheet) => {
+    draw(sheet);
+    sheet.querySelector('.aisle-order').addEventListener('click', (e) => {
+      const up = e.target.closest('[data-up]');
+      const down = e.target.closest('[data-down]');
+      if (up) { const i = +up.dataset.up; [order[i - 1], order[i]] = [order[i], order[i - 1]]; draw(sheet); }
+      if (down) { const i = +down.dataset.down; [order[i + 1], order[i]] = [order[i], order[i + 1]]; draw(sheet); }
+    });
+    sheet.querySelector('[data-x="reset"]').onclick = () => { order = DEFAULT_AISLE_ORDER.slice(); draw(sheet); };
+    sheet.querySelector('[data-x="save"]').onclick = () => { closeSheet(); change({ kind: 'aisle.order', aisles: order }); };
+  });
 }
 
 function sortItems(items, sort) {
@@ -887,11 +1015,14 @@ function sortSheet(list) {
   openSheet(`<h2>Sortieren</h2>
     <p class="muted small" style="margin:-6px 0 12px">Gilt für alle, mit denen „${esc(list.name)}“ geteilt ist.</p>
     <div class="menu radio-menu">${Object.entries(SORTS).map(([k, v]) => `
-      <button data-sort="${k}" class="${k === cur ? 'sel' : ''}"><span>${v}</span>${k === cur ? I.check : ''}</button>`).join('')}</div>`, (sheet) => {
+      <button data-sort="${k}" class="${k === cur ? 'sel' : ''}"><span>${v}</span>${k === cur ? I.check : ''}</button>`).join('')}</div>
+    ${cur === 'aisle' ? '<button class="btn wide soft-card" data-x="order" style="margin-top:14px">Reihenfolge der Abteilungen anpassen</button>' : ''}`, (sheet) => {
     sheet.querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => {
       closeSheet();
       if (b.dataset.sort !== cur) change({ kind: 'list.sort', id: list.id, sort: b.dataset.sort });
     }));
+    const ob = sheet.querySelector('[data-x="order"]');
+    if (ob) ob.onclick = () => { closeSheet(); aisleOrderSheet(); };
   });
 }
 
@@ -1064,6 +1195,11 @@ function renderPanel(r, routeChanged) {
           <button class="chip" data-action="set-due" data-due="${todayStr(7)}">In einer Woche</button>
         </div>
       </div>
+
+      ${l.sort === 'aisle' ? `<div class="field">
+        <div class="field-label">Abteilung</div>
+        <select id="d-aisle">${AISLE_KEYS.map((k) => `<option value="${k}" ${k === aisleOf(it.title) ? 'selected' : ''}>${AISLES[k][0]} ${esc(AISLES[k][1])}</option>`).join('')}</select>
+      </div>` : ''}
 
       ${lists.length > 1 ? `<div class="field">
         <div class="field-label">Liste</div>
@@ -1641,6 +1777,13 @@ document.addEventListener('change', (ev) => {
   if (el.id === 'd-due') {
     change({ kind: 'item.put', id: panelItemId, fields: { due: el.value || null } });
     renderAll(true);
+  }
+  if (el.id === 'd-aisle') {
+    const it = S.items[panelItemId];
+    if (it) {
+      change({ kind: 'aisle.set', word: aisleKey(it.title), aisle: el.value });
+      toast(`„${aisleKey(it.title)}“ steht ab jetzt unter ${AISLES[el.value][1]}`);
+    }
   }
   if (el.id === 'd-list') {
     const id = panelItemId;

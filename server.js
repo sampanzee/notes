@@ -117,7 +117,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS list_order (
 )`);
 const PHOTO_DIR = path.join(DATA_DIR, 'photos');
 fs.mkdirSync(PHOTO_DIR, { recursive: true });
-const SORTS = ['added', 'newest', 'alpha', 'due'];
+const SORTS = ['added', 'newest', 'alpha', 'due', 'aisle'];
+// Abteilungen im Supermarkt (Texte dazu in der App)
+const AISLES = ['obst', 'brot', 'milch', 'kaese', 'fleisch', 'tk', 'vorrat', 'backen', 'fruehstueck', 'suess', 'getraenke', 'drogerie', 'sonstiges'];
+db.exec(`CREATE TABLE IF NOT EXISTS aisle_words (word TEXT PRIMARY KEY, aisle TEXT NOT NULL, updated INTEGER NOT NULL);`);
 if (!db.prepare('PRAGMA table_info(lists)').all().some((c) => c.name === 'offers')) {
   db.exec('ALTER TABLE lists ADD COLUMN offers INTEGER NOT NULL DEFAULT 0');
 }
@@ -176,6 +179,10 @@ const q = {
   touchItem: db.prepare('UPDATE items SET updated = ?, rev = ? WHERE id = ?'),
   setSort: db.prepare('UPDATE lists SET sort = ?, rev = ? WHERE id = ?'),
   setOffers: db.prepare('UPDATE lists SET offers = ?, rev = ? WHERE id = ?'),
+  setAisleWord: db.prepare(`INSERT INTO aisle_words(word, aisle, updated) VALUES(?, ?, ?)
+                            ON CONFLICT(word) DO UPDATE SET aisle = excluded.aisle, updated = excluded.updated`),
+  allAisleWords: db.prepare('SELECT word, aisle FROM aisle_words'),
+
 
   getPhoto: db.prepare('SELECT * FROM photos WHERE id = ?'),
   photosOf: db.prepare('SELECT id FROM photos WHERE item_id = ? ORDER BY created, id'),
@@ -399,6 +406,21 @@ function applyOp(user, op, r) {
       if (typeof op.version === 'string' && op.version.length < 20) q.setSeen.run(op.version, user.id);
       return;
     }
+    case 'aisle.set': {
+      // Familie merkt sich: „Hafermilch“ gehört zu Getränke
+      const word = text(op.word, 80).toLowerCase();
+      if (!word || !AISLES.includes(op.aisle)) return;
+      q.setAisleWord.run(word, op.aisle, t);
+      return;
+    }
+    case 'aisle.order': {
+      // Reihenfolge der Abteilungen – eine für die ganze Familie
+      if (!Array.isArray(op.aisles)) return;
+      const list = op.aisles.filter((a) => AISLES.includes(a));
+      for (const a of AISLES) if (!list.includes(a)) list.push(a);
+      q.setMeta.run('aisle_order', JSON.stringify(list));
+      return;
+    }
     case 'list.offers': {
       if (!canAccess(user.id, op.id)) return;
       q.setOffers.run(op.on ? 1 : 0, r, op.id);
@@ -541,8 +563,12 @@ function syncFor(user, since) {
       for (const i of q.itemsSince.all(l.id, since)) items.push(itemOut(i));
     }
   }
+  const aisleWords = {};
+  for (const w of q.allAisleWords.all()) aisleWords[w.word] = w.aisle;
+  let aisleOrder = null;
+  try { aisleOrder = JSON.parse(q.getMeta.get('aisle_order')?.value || 'null'); } catch { /* egal */ }
   return {
-    rev, full, me: publicUser(user),
+    rev, full, me: publicUser(user), aisleWords, aisleOrder,
     users: q.allUsers.all().map((u) => ({ id: u.id, name: u.name })),
     lists, items,
   };
