@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
+const { createOffers } = require('./offers.js');
 
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
@@ -117,6 +118,15 @@ db.exec(`CREATE TABLE IF NOT EXISTS list_order (
 const PHOTO_DIR = path.join(DATA_DIR, 'photos');
 fs.mkdirSync(PHOTO_DIR, { recursive: true });
 const SORTS = ['added', 'newest', 'alpha', 'due'];
+if (!db.prepare('PRAGMA table_info(lists)').all().some((c) => c.name === 'offers')) {
+  db.exec('ALTER TABLE lists ADD COLUMN offers INTEGER NOT NULL DEFAULT 0');
+}
+db.exec(`CREATE TABLE IF NOT EXISTS item_offers (
+  item_id TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+  term TEXT NOT NULL DEFAULT '',
+  data TEXT NOT NULL DEFAULT '[]',
+  checked INTEGER NOT NULL DEFAULT 0
+)`);
 
 const q = {
   getMeta: db.prepare('SELECT value FROM meta WHERE key = ?'),
@@ -165,6 +175,7 @@ const q = {
   restoreItem: db.prepare('UPDATE items SET deleted = 0, updated = ?, rev = ? WHERE id = ?'),
   touchItem: db.prepare('UPDATE items SET updated = ?, rev = ? WHERE id = ?'),
   setSort: db.prepare('UPDATE lists SET sort = ?, rev = ? WHERE id = ?'),
+  setOffers: db.prepare('UPDATE lists SET offers = ?, rev = ? WHERE id = ?'),
 
   getPhoto: db.prepare('SELECT * FROM photos WHERE id = ?'),
   photosOf: db.prepare('SELECT id FROM photos WHERE item_id = ? ORDER BY created, id'),
@@ -180,6 +191,8 @@ const q = {
 };
 
 let rev = Number(q.getMeta.get('rev')?.value || 0);
+// Punkte/Listen, deren Angebote nach dem Speichern (neu) geprüft werden sollen
+const offerChecks = { items: new Set(), lists: new Set() };
 function bumpRev() {
   rev += 1;
   q.setMeta.run('rev', String(rev));
@@ -386,6 +399,12 @@ function applyOp(user, op, r) {
       if (typeof op.version === 'string' && op.version.length < 20) q.setSeen.run(op.version, user.id);
       return;
     }
+    case 'list.offers': {
+      if (!canAccess(user.id, op.id)) return;
+      q.setOffers.run(op.on ? 1 : 0, r, op.id);
+      offerChecks.lists.add(op.id);
+      return;
+    }
     case 'list.sort': {
       if (!canAccess(user.id, op.id) || !SORTS.includes(op.sort)) return;
       q.setSort.run(op.sort, r, op.id);
@@ -419,6 +438,7 @@ function applyOp(user, op, r) {
         if (!canAccess(user.id, f.listId)) return;
         q.insertItem.run(op.id, f.listId, text(f.title, 500), f.done ? 1 : 0, f.done ? t : null,
           text(f.note, 20000, false), dueOrNull(f.due), num(f.position), user.id, t, t, r);
+        offerChecks.items.add(op.id);
         return;
       }
       if (it.deleted || !canAccess(user.id, it.list_id)) return;
@@ -435,6 +455,7 @@ function applyOp(user, op, r) {
       const due = f.due !== undefined ? dueOrNull(f.due) : it.due;
       const position = f.position !== undefined ? num(f.position, it.position) : it.position;
       q.updateItem.run(listId, title, done, doneAt, note, due, position, t, r, op.id);
+      if (title !== it.title || done !== it.done || listId !== it.list_id) offerChecks.items.add(op.id);
       return;
     }
     case 'step.put': {
@@ -480,10 +501,26 @@ function applyOp(user, op, r) {
   }
 }
 
+// ---------------------------------------------------------------- Angebote (marktguru)
+const offers = createOffers({
+  db,
+  getMeta: (k) => q.getMeta.get(k)?.value ?? null,
+  setMeta: (k, v) => q.setMeta.run(k, v),
+  onItemsChanged(ids) {
+    // Neue Angebote an alle Geräte melden
+    transaction(() => {
+      const r = bumpRev();
+      for (const id of ids) q.touchItem.run(Date.now(), r, id);
+    });
+    broadcast();
+  },
+});
+
 const itemOut = (i) => ({
   id: i.id, listId: i.list_id, title: i.title, done: !!i.done, doneAt: i.done_at, note: i.note,
   due: i.due, position: i.position, createdBy: i.created_by, created: i.created, updated: i.updated,
   deleted: !!i.deleted, photos: i.deleted ? [] : q.photosOf.all(i.id).map((p) => p.id),
+  offers: i.deleted || i.done ? [] : offers.forItem(i.id),
   steps: i.deleted ? [] : q.stepsOf.all(i.id).map((st) => ({ id: st.id, title: st.title, done: !!st.done, position: st.position })),
 });
 
@@ -494,7 +531,7 @@ function syncFor(user, since) {
   const items = [];
   for (const l of q.accessibleLists.all(user.id, user.id, user.id, user.id)) {
     lists.push({
-      id: l.id, ownerId: l.owner_id, name: l.name, emoji: l.emoji, color: l.color, sort: l.sort, order: l.my_order ?? null, created: l.created,
+      id: l.id, ownerId: l.owner_id, name: l.name, emoji: l.emoji, color: l.color, sort: l.sort, offers: !!l.offers, order: l.my_order ?? null, created: l.created,
       sharedWith: q.sharesOf.all(l.id).map((s) => s.user_id),
     });
     const newlyShared = l.owner_id !== user.id && l.share_rev > since;
@@ -580,6 +617,8 @@ async function api(req, res, url) {
     const body = await readJson(req);
     const ops = Array.isArray(body.ops) ? body.ops.slice(0, 500) : [];
     if (!ops.length) return send(res, 200, { rev });
+    offerChecks.items.clear();
+    offerChecks.lists.clear();
     transaction(() => {
       const r = bumpRev();
       for (const op of ops) {
@@ -588,7 +627,28 @@ async function api(req, res, url) {
       }
     });
     broadcast();
+    if (offerChecks.items.size) offers.checkItems([...offerChecks.items]);
+    for (const id of offerChecks.lists) offers.checkList(id);
     return send(res, 200, { rev });
+  }
+
+  // ---------- Angebote: Einstellungen für den ganzen Haushalt
+  if (p === '/api/offers/settings' && m === 'GET') {
+    return send(res, 200, { ...offers.settings(), available: offers.RETAILERS, status: offers.status() });
+  }
+  if (p === '/api/offers/settings' && m === 'POST') {
+    const body = await readJson(req);
+    const zip = String(body.zip || '').trim();
+    if (zip && !/^\d{5}$/.test(zip)) throw new HttpError(400, 'Bitte eine fünfstellige Postleitzahl eingeben');
+    const retailers = (Array.isArray(body.retailers) ? body.retailers : []).filter((x) => offers.RETAILERS.includes(x));
+    offers.save(zip, retailers);
+    offers.checkAll();
+    return send(res, 200, { ...offers.settings(), available: offers.RETAILERS, status: offers.status() });
+  }
+  if (p === '/api/offers/test' && m === 'POST') {
+    const status = await offers.test();
+    offers.checkAll();
+    return send(res, 200, { ...offers.settings(), available: offers.RETAILERS, status });
   }
 
   const photoMatch = p.match(/^\/api\/photos\/([A-Za-z0-9_-]{8,64})$/);

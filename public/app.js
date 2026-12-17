@@ -28,6 +28,13 @@ const THEMES = { auto: 'Automatisch', light: 'Hell', dark: 'Dunkel' };
 // Was ist neu? Neueste Version immer oben. Die oberste Versionsnummer muss zu package.json passen.
 const CHANGELOG = [
   {
+    version: '1.5.0',
+    items: [
+      ['🏷️', 'Angebotscheck: Notes schaut bei deinen Supermärkten nach, ob etwas von deiner Liste gerade im Prospekt ist – z. B. „Kaufland 0,99 €“ direkt neben dem Punkt.'],
+      ['⚙️', 'So geht’s: Unter Einstellungen → Angebote Postleitzahl und Märkte wählen, dann in der Liste im Drei-Punkte-Menü „Angebote prüfen“ einschalten.'],
+    ],
+  },
+  {
     version: '1.4.0',
     items: [
       ['☑️', 'Unteraufgaben: Punkt antippen und direkt unter dem Titel einzelne Schritte hinzufügen und abhaken – wie bei To Do. In der Liste siehst du dann z. B. „1 von 3“.'],
@@ -241,6 +248,10 @@ function applyLocal(op) {
       saveJSON('notes.me', me);
       break;
     }
+    case 'list.offers': {
+      if (S.lists[op.id]) S.lists[op.id].offers = !!op.on;
+      break;
+    }
     case 'list.sort': {
       if (S.lists[op.id] && SORTS[op.sort]) S.lists[op.id].sort = op.sort;
       break;
@@ -411,6 +422,7 @@ function mergeSync(d) {
   saveState();
   renderAll();
   maybeShowChangelog();
+  loadOfferSettings();
 }
 
 // ---------------------------------------------------------------- Was ist neu?
@@ -788,6 +800,10 @@ function itemRow(it, opts = {}) {
   if (it.note && it.note.trim()) meta.push(`<span class="has-note">${I.note}</span>`);
   const photos = it.photos || [];
   if (photos.length > 1) meta.push(`<span class="has-photo">${I.camera}${photos.length}</span>`);
+  const offs = l && l.offers && !it.done ? (it.offers || []) : [];
+  if (offs.length) {
+    meta.unshift(`<span class="offer-chip">🏷 ${esc(offs[0].retailer)} ${esc(euro(offs[0].price))}${offs.length > 1 ? ` <span class="more">+${offs.length - 1}</span>` : ''}</span>`);
+  }
   const steps = it.steps || [];
   if (steps.length) {
     const n = steps.filter((x) => x.done).length;
@@ -811,7 +827,7 @@ function renderMain(r) {
   keepFocus(() => {
     if (r.view === 'list') $('#main').innerHTML = listView(S.lists[r.listId]);
     else if (r.view === 'planned') $('#main').innerHTML = plannedView();
-    else if (r.view === 'settings') $('#main').innerHTML = settingsView();
+    else if (r.view === 'settings') { $('#main').innerHTML = settingsView(); loadOfferSettings(); }
     else $('#main').innerHTML = welcomeView();
   });
   // Merken, welche Punkte schon zu sehen waren
@@ -929,6 +945,8 @@ function settingsView() {
         <p class="muted small" style="margin:10px 0 0">„Automatisch“ folgt der Einstellung deines Handys bzw. Computers. Gilt für dieses Gerät.</p>
       </section>
 
+      ${offersSettingsCard()}
+
       <section class="card">
         <h2>Passwort ändern</h2>
         <form data-form="password" class="stack">
@@ -989,6 +1007,8 @@ function renderPanel(r, routeChanged) {
     if (g) g.innerHTML = photosHtml(it);
     const sl = $('#d-steps');
     if (sl && !sl.contains(document.activeElement)) sl.innerHTML = stepsHtml(it);
+    const of = $('#d-offers');
+    if (of) of.outerHTML = offersHtml(it);
     return;
   }
   panelItemId = id;
@@ -1007,6 +1027,8 @@ function renderPanel(r, routeChanged) {
         <button class="check detail-check" data-action="toggle" data-id="${it.id}" aria-label="Abhaken">${I.check}</button>
         <textarea id="d-title" rows="1" maxlength="500" placeholder="Titel">${esc(it.title)}</textarea>
       </div>
+
+      ${offersHtml(it)}
 
       <div class="field steps-field">
         <div class="steps" id="d-steps">${stepsHtml(it)}</div>
@@ -1054,6 +1076,96 @@ function renderPanel(r, routeChanged) {
   document.body.classList.add('panel-open');
   autosize($('#d-title'));
   autosize($('#d-note'));
+}
+
+// ---------------------------------------------------------------- Angebote
+const euro = (n) => Number(n).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+function offerDate(s) {
+  if (!s) return '';
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' });
+}
+function offersHtml(it) {
+  const l = S.lists[it.listId];
+  const offs = l && l.offers && !it.done ? (it.offers || []) : [];
+  if (!offs.length) return '<div id="d-offers" hidden></div>';
+  const now = Date.now();
+  return `<div class="field offers-field" id="d-offers">
+    <div class="field-label">🏷️ Im Angebot</div>
+    <ul class="offer-list">${offs.map((o) => {
+      const future = o.from && Date.parse(o.from) > now;
+      const when = future ? `ab ${offerDate(o.from)}` : (o.to ? `bis ${offerDate(o.to)}` : '');
+      return `<li>
+        <div class="offer-top"><strong>${esc(o.retailer)}</strong><span class="offer-price">${esc(euro(o.price))}${o.oldPrice ? ` <s>${esc(euro(o.oldPrice))}</s>` : ''}</span></div>
+        <div class="offer-name">${esc(o.name)}</div>
+        <div class="muted small">${esc([o.desc, when].filter(Boolean).join(' · '))}</div>
+      </li>`;
+    }).join('')}</ul>
+    <p class="muted small" style="margin:0">Quelle: Prospekte über marktguru. Angaben ohne Gewähr.</p>
+  </div>`;
+}
+
+let offerSettings = loadJSON('notes.offerSettings', null);
+let offerDraft = null;
+let offerLoadedAt = 0;
+let offerBusy = '';
+function loadOfferSettings(force = false) {
+  if (!force && Date.now() - offerLoadedAt < 30000) return;
+  offerLoadedAt = Date.now();
+  api('GET', '/api/offers/settings').then((d) => {
+    offerSettings = d;
+    saveJSON('notes.offerSettings', d);
+    if (route().view === 'settings') renderAll();
+  }).catch(() => {});
+}
+function offersSettingsCard() {
+  const base = offerSettings || { zip: '', retailers: [], available: [], status: null };
+  const cur = offerDraft || base;
+  const available = base.available && base.available.length ? base.available : ['Aldi Nord', 'Aldi Süd', 'Edeka', 'Kaufland', 'Lidl', 'Netto Marken-Discount', 'Penny', 'Rewe'];
+  const st = base.status;
+  return `<section class="card offers-card">
+    <h2>🏷️ Angebote</h2>
+    <p class="muted small">Gilt für die ganze Familie. In einer Liste unter „⋯“ → „Angebote prüfen“ einschalten.</p>
+    <input id="of-zip" inputmode="numeric" maxlength="5" placeholder="Postleitzahl" value="${esc(cur.zip || '')}">
+    <div class="retailer-chips">${available.map((r) => `<button type="button" class="chip ${cur.retailers.includes(r) ? 'sel' : ''}" data-action="of-retailer" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>
+    <div class="offer-actions">
+      <button class="btn primary" data-action="of-save" ${offerBusy ? 'disabled' : ''}>${offerBusy === 'save' ? 'Speichert …' : 'Speichern'}</button>
+      <button class="btn" data-action="of-test" ${offerBusy ? 'disabled' : ''}>${offerBusy === 'test' ? 'Teste …' : 'Verbindung testen'}</button>
+    </div>
+    ${st ? `<p class="offer-status ${st.ok ? 'ok' : 'bad'}">${st.ok ? '✓' : '⚠️'} ${esc(st.message)}<span class="muted"> · ${esc(new Date(st.at).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }))}</span></p>` : ''}
+  </section>`;
+}
+async function offerRequest(kind) {
+  offerBusy = kind;
+  renderAll();
+  try {
+    const body = offerDraft || offerSettings || { zip: '', retailers: [] };
+    const d = kind === 'save'
+      ? await api('POST', '/api/offers/settings', { zip: body.zip, retailers: body.retailers })
+      : await api('POST', '/api/offers/test', {});
+    offerSettings = d;
+    saveJSON('notes.offerSettings', d);
+    if (kind === 'save') { offerDraft = null; toast('Gespeichert – Angebote werden geprüft'); }
+  } catch (e) {
+    toast(e.offline ? 'Dafür brauchst du eine Verbindung' : e.message);
+  } finally {
+    offerBusy = '';
+    renderAll();
+  }
+}
+function toggleOffers(list) {
+  const on = !list.offers;
+  change({ kind: 'list.offers', id: list.id, on });
+  if (!on) { toast('Angebotsprüfung aus'); return; }
+  const s = offerSettings;
+  if (!s || !s.zip || !s.retailers || !s.retailers.length) {
+    openSheet(`<h2>Fast geschafft</h2>
+      <p class="sheet-text">Damit Notes Angebote findet, wähle einmal deine Postleitzahl und deine Märkte.</p>
+      <div class="sheet-actions"><button class="btn" data-action="close-sheet">Später</button>
+      <a class="btn primary" href="#/einstellungen">Zu den Einstellungen</a></div>`);
+  } else {
+    toast('Angebote werden geprüft …');
+  }
 }
 
 function stepsHtml(it) {
@@ -1274,6 +1386,7 @@ function listMenu(list) {
     <div class="menu">
       ${isOwner ? `<button data-m="edit">✏️ Name, Symbol & Farbe</button>
       <button data-m="share">👥 Teilen${list.sharedWith.length ? ` <span class="muted">(${list.sharedWith.length})</span>` : ''}</button>` : ''}
+      <button data-m="offers">🏷️ Angebote prüfen <span class="muted">(${list.offers ? 'an' : 'aus'})</span></button>
       <button data-m="sort">↕️ Sortieren <span class="muted">(${SORTS[list.sort] || SORTS.added})</span></button>
       ${doneCount ? `<button data-m="clear">🧹 Erledigte löschen <span class="muted">(${doneCount})</span></button>` : ''}
       ${isOwner ? '<button data-m="delete" class="danger">🗑️ Liste löschen</button>' : '<button data-m="leave" class="danger">🚪 Liste verlassen</button>'}
@@ -1285,6 +1398,7 @@ function listMenu(list) {
       if (m === 'edit') listEditSheet(list);
       if (m === 'share') shareSheet(list);
       if (m === 'sort') sortSheet(list);
+      if (m === 'offers') toggleOffers(list);
       if (m === 'clear') {
         if (await confirmSheet(`${doneCount} erledigte ${doneCount === 1 ? 'Punkt' : 'Punkte'} endgültig löschen?`, 'Löschen')) {
           change({ kind: 'list.clearDone', id: list.id });
@@ -1372,6 +1486,17 @@ document.addEventListener('click', (ev) => {
       break;
     }
     case 'logout': logout(); break;
+    case 'of-retailer': {
+      const base = offerDraft || offerSettings || { zip: '', retailers: [] };
+      const rName = el.dataset.r;
+      const set = new Set(base.retailers || []);
+      if (set.has(rName)) set.delete(rName); else set.add(rName);
+      offerDraft = { ...base, zip: ($('#of-zip') || {}).value ?? base.zip, retailers: [...set] };
+      renderAll();
+      break;
+    }
+    case 'of-save': offerRequest('save'); break;
+    case 'of-test': offerRequest('test'); break;
     case 'toggle-step': {
       ev.preventDefault();
       const st = findStep(el.dataset.id);
@@ -1465,6 +1590,11 @@ document.addEventListener('paste', (ev) => {
 
 document.addEventListener('input', (ev) => {
   const el = ev.target;
+  if (el.id === 'of-zip') {
+    const base = offerDraft || offerSettings || { zip: '', retailers: [] };
+    offerDraft = { ...base, zip: el.value.replace(/\D/g, '').slice(0, 5) };
+    return;
+  }
   if (!panelItemId) return;
   if (el.dataset && el.dataset.stepTitle) {
     const id = el.dataset.stepTitle;

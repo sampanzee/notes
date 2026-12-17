@@ -4,7 +4,7 @@ ENV NODE_ENV=production \
     PORT=3000 \
     DATA_DIR=/data
 WORKDIR /app
-COPY server.js package.json ./
+COPY server.js offers.js package.json ./
 COPY public ./public
 VOLUME ["/data"]
 EXPOSE 3000
