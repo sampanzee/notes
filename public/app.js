@@ -29,6 +29,13 @@ const THEMES = { auto: 'Automatisch', light: 'Hell', dark: 'Dunkel' };
 // Was ist neu? Neueste Version immer oben. Die oberste Versionsnummer muss zu package.json passen.
 const CHANGELOG = [
   {
+    version: '1.7.0',
+    items: [
+      ['🎙️', 'Per Sprache auf die Liste: Notes lässt sich mit Claude (und hoffentlich bald Gemini) verbinden. Dann reicht „Setz Milch und Butter auf die Einkaufsliste“.'],
+      ['⚙️', 'Die Adresse zum Verbinden und alle verbundenen Assistenten findest du unter Einstellungen → Sprachassistent.'],
+    ],
+  },
+  {
     version: '1.6.0',
     items: [
       ['🥦', 'Einkaufsliste nach Abteilungen: Drei-Punkte-Menü → Sortieren → „Nach Abteilungen“. Obst & Gemüse, Milchprodukte, Getränke usw. stehen dann zusammen – in der Reihenfolge, in der man meist durch den Laden geht.'],
@@ -847,7 +854,7 @@ function renderMain(r) {
   keepFocus(() => {
     if (r.view === 'list') $('#main').innerHTML = listView(S.lists[r.listId]);
     else if (r.view === 'planned') $('#main').innerHTML = plannedView();
-    else if (r.view === 'settings') { $('#main').innerHTML = settingsView(); loadOfferSettings(); }
+    else if (r.view === 'settings') { $('#main').innerHTML = settingsView(); loadOfferSettings(); loadConnections(); }
     else $('#main').innerHTML = welcomeView();
   });
   // Merken, welche Punkte schon zu sehen waren
@@ -1078,6 +1085,8 @@ function settingsView() {
 
       ${offersSettingsCard()}
 
+      ${voiceCard()}
+
       <section class="card">
         <h2>Passwort ändern</h2>
         <form data-form="password" class="stack">
@@ -1212,6 +1221,32 @@ function renderPanel(r, routeChanged) {
   document.body.classList.add('panel-open');
   autosize($('#d-title'));
   autosize($('#d-note'));
+}
+
+// ---------------------------------------------------------------- Sprachassistent (MCP)
+let connections = null;
+let connectionsAt = 0;
+function loadConnections(force = false) {
+  if (!force && Date.now() - connectionsAt < 30000) return;
+  connectionsAt = Date.now();
+  api('GET', '/api/connections').then((d) => {
+    connections = d.connections || [];
+    if (route().view === 'settings') renderAll();
+  }).catch(() => {});
+}
+function voiceCard() {
+  const url = `${location.origin}/mcp`;
+  const list = connections || [];
+  const when = (t) => (t ? new Date(t).toLocaleDateString('de-DE', { day: 'numeric', month: 'short' }) : '–');
+  return `<section class="card voice-card">
+    <h2>🎙️ Sprachassistent</h2>
+    <p class="muted small">Damit Claude (oder Gemini) Punkte auf deine Listen setzen kann, füge dort einen eigenen Connector mit dieser Adresse hinzu. Beim Verbinden meldest du dich einmal mit deinem Notes-Namen und Passwort an.</p>
+    <div class="copy-row"><code id="mcp-url">${esc(url)}</code><button class="btn small" data-action="copy-mcp">Kopieren</button></div>
+    <p class="muted small" style="margin:10px 0 0">Claude: Einstellungen → Connectors → „Custom Connector hinzufügen“ (im Browser). Danach z. B.: „Setz Milch auf die Einkaufsliste.“</p>
+    ${list.length ? `<div class="field-label" style="margin-top:14px">Verbunden</div>
+    <ul class="people-list conn-list">${list.map((c) => `<li><span class="avatar">🤖</span><span>${esc(c.name)}<span class="muted small"> · zuletzt ${esc(when(c.lastUsed || c.since))}</span></span>
+      <button class="btn small" data-action="revoke-conn" data-id="${esc(c.id)}">Trennen</button></li>`).join('')}</ul>` : ''}
+  </section>`;
 }
 
 // ---------------------------------------------------------------- Angebote
@@ -1632,6 +1667,21 @@ document.addEventListener('click', (ev) => {
       break;
     }
     case 'of-save': offerRequest('save'); break;
+    case 'copy-mcp': {
+      const url = `${location.origin}/mcp`;
+      (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast('Adresse kopiert'))
+        .catch(() => { const r = document.createRange(); r.selectNodeContents($('#mcp-url')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); toast('Adresse markiert – jetzt kopieren'); });
+      break;
+    }
+    case 'revoke-conn': {
+      const id = el.dataset.id;
+      confirmSheet('Diesen Assistenten trennen? Er kann dann nichts mehr auf deine Listen schreiben.', 'Trennen').then((ok) => {
+        if (!ok) return;
+        api('POST', '/api/connections/revoke', { id }).then((d) => { connections = d.connections || []; renderAll(); toast('Getrennt'); })
+          .catch((e) => toast(e.offline ? 'Dafür brauchst du eine Verbindung' : e.message));
+      });
+      break;
+    }
     case 'of-test': offerRequest('test'); break;
     case 'toggle-step': {
       ev.preventDefault();

@@ -9,6 +9,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { createOffers } = require('./offers.js');
+const { createMcp } = require('./mcp.js');
 
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
@@ -577,6 +578,36 @@ function syncFor(user, since) {
 // ---------------------------------------------------------------- API
 const loginDelay = () => new Promise((r) => setTimeout(r, 700));
 
+// ---------------------------------------------------------------- Zugang für Sprachassistenten (MCP)
+const mcp = createMcp({
+  db,
+  version: PKG_VERSION,
+  checkPw,
+  loginDelay,
+  findUserByName: (name) => q.userByName.get(name),
+  newId: () => crypto.randomUUID(),
+  runOps: (user, ops) => runOps(user, ops),
+  listsFor: (userId) => q.accessibleLists.all(userId, userId, userId, userId)
+    .sort((a, b) => ((a.my_order ?? 1e9) - (b.my_order ?? 1e9)) || (a.created - b.created)),
+  itemsOf: (listId) => q.itemsAlive.all(listId).map(itemOut),
+});
+
+// Änderungen speichern, alle Geräte benachrichtigen, Angebote prüfen
+function runOps(user, ops) {
+  offerChecks.items.clear();
+  offerChecks.lists.clear();
+  transaction(() => {
+    const r = bumpRev();
+    for (const op of ops) {
+      try { applyOp(user, op || {}, r); }
+      catch (e) { console.error('Änderung übersprungen:', e.message); }
+    }
+  });
+  broadcast();
+  if (offerChecks.items.size) offers.checkItems([...offerChecks.items]);
+  for (const id of offerChecks.lists) offers.checkList(id);
+}
+
 async function api(req, res, url) {
   const p = url.pathname;
   const m = req.method;
@@ -642,19 +673,7 @@ async function api(req, res, url) {
   if (p === '/api/ops' && m === 'POST') {
     const body = await readJson(req);
     const ops = Array.isArray(body.ops) ? body.ops.slice(0, 500) : [];
-    if (!ops.length) return send(res, 200, { rev });
-    offerChecks.items.clear();
-    offerChecks.lists.clear();
-    transaction(() => {
-      const r = bumpRev();
-      for (const op of ops) {
-        try { applyOp(user, op || {}, r); }
-        catch (e) { console.error('Änderung übersprungen:', e.message); }
-      }
-    });
-    broadcast();
-    if (offerChecks.items.size) offers.checkItems([...offerChecks.items]);
-    for (const id of offerChecks.lists) offers.checkList(id);
+    if (ops.length) runOps(user, ops);
     return send(res, 200, { rev });
   }
 
@@ -709,6 +728,15 @@ async function api(req, res, url) {
     });
     broadcast();
     return send(res, 200, { ok: true, rev });
+  }
+
+  if (p === '/api/connections' && m === 'GET') {
+    return send(res, 200, { connections: mcp.connections(user.id) });
+  }
+  if (p === '/api/connections/revoke' && m === 'POST') {
+    const body = await readJson(req);
+    mcp.revoke(user.id, String(body.id || ''));
+    return send(res, 200, { connections: mcp.connections(user.id) });
   }
 
   if (p === '/api/password' && m === 'POST') {
@@ -817,6 +845,7 @@ const server = http.createServer(async (req, res) => {
   let url;
   try { url = new URL(req.url, 'http://localhost'); }
   catch { res.writeHead(400); return res.end(); }
+  if (await mcp.route(req, res, url)) return;
   if (url.pathname.startsWith('/api/')) {
     try { await api(req, res, url); }
     catch (e) {

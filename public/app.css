@@ -488,3 +488,8 @@ body.is-dragging #side { touch-action: none; }
 .aisle-order li { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--line); padding: 2px 0; }
 .ao-name { flex: 1; font-weight: 600; }
 .aisle-order .icon-btn:disabled { opacity: .25; }
+
+/* ---------- Revision 1.7: Sprachassistent */
+.copy-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.copy-row code { flex: 1; min-width: 0; overflow-wrap: anywhere; background: var(--bg); border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 14px; user-select: all; }
+.conn-list li > span:nth-child(2) { flex: 1; font-weight: 600; }

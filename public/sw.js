@@ -38,6 +38,8 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (url.pathname.startsWith('/api/')) return; // Daten laufen immer direkt zum Server
+  // Anmeldung für Sprachassistenten und deren Schnittstelle nie aus dem Speicher beantworten
+  if (url.pathname.startsWith('/oauth/') || url.pathname.startsWith('/.well-known/') || url.pathname === '/mcp') return;
   if (url.pathname === '/manifest.webmanifest') return; // Farben je nach Hell/Dunkel, nie aus dem Speicher
 
   const key = req.mode === 'navigate' ? '/' : url.pathname;
